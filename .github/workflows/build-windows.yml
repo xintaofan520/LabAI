@@ -90,15 +90,5 @@ jobs:
             src-repo/dist/public-package-report.json
           retention-days: 14
 
-      - name: 发布到 Releases
-        if: success()
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ inputs.version }}
-          name: LabAI v${{ inputs.version }}
-          body: |
-            免安装版：下载后解压，双击 `实验工作台.cmd` 启动，请核对 SHA256。
-            首版仅内置模拟温控台，其余设备插件单独提供。
-          files: |
-            src-repo/dist/LabAI-${{ inputs.version }}-win64.zip
-            src-repo/dist/LabAI-${{ inputs.version }}-win64.zip.sha256
+      # 发布 Release 由维护者在本地确认产物后手动执行（gh release create），
+      # 构建流水线只产出并保留 artifact，避免未经人工核验就公开。
