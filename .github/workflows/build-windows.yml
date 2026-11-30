@@ -1,0 +1,101 @@
+name: 公开版 Windows 构建
+
+# 在公开库 LabAI 的 Actions 运行：公开仓库的标准 runner 免费，
+# 不占用私有库额度，也不需要绑定付款方式。
+# 通过只读部署密钥拉取私有库源码，产物校验通过后发布到本仓库 Releases。
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 版本号（不带 v，例如 1.0.0）
+        required: true
+        default: "1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-public:
+    name: 构建公开包（Windows x64）
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: 检出私有源码（只读）
+        uses: actions/checkout@v4
+        with:
+          repository: xintaofan520/refrigeration-equipment-control
+          ref: main
+          ssh-key: ${{ secrets.PRIVATE_DEPLOY_KEY }}
+          path: src-repo
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: 安装依赖
+        working-directory: src-repo
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: 版本与 SDK 校验
+        working-directory: src-repo
+        env:
+          PYTHONPATH: src
+        run: |
+          python -c "from labworkbench.version import APP_VERSION; from labworkbench.sdk.versions import SDK_API_VERSION; assert APP_VERSION == '${{ inputs.version }}', APP_VERSION; assert SDK_API_VERSION == '1.0.0', SDK_API_VERSION; print('VERSION OK', APP_VERSION, SDK_API_VERSION)"
+
+      - name: 构建公开包（白名单 + 字节码）
+        working-directory: src-repo
+        run: python packaging/build_portable.py --public --without-ai
+
+      - name: 产物校验（无源码、无内部插件、哈希一致）
+        working-directory: src-repo
+        run: python packaging/verify_public_package.py dist/LabWorkbench --manifest packaging/public_manifest.json --json dist/public-package-report.json
+
+      - name: 压缩并计算 SHA256
+        working-directory: src-repo
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = "LabAI-${{ inputs.version }}-win64"
+          Rename-Item -LiteralPath "dist/LabWorkbench" -NewName $name
+          $src = Join-Path "dist" $name
+          if (Test-Path "packaging/使用说明.txt") { Copy-Item "packaging/使用说明.txt" (Join-Path $src "使用说明.txt") -Force }
+          if (Test-Path "packaging/EULA.txt") { Copy-Item "packaging/EULA.txt" (Join-Path $src "LICENSE.txt") -Force }
+          Push-Location dist
+          try {
+            if (Get-Command 7z -ErrorAction SilentlyContinue) {
+              7z a -tzip -mx=9 "$name.zip" "$name" | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "7z 压缩失败" }
+            } else {
+              Compress-Archive -Path "$name" -DestinationPath "$name.zip" -CompressionLevel Optimal
+            }
+          } finally { Pop-Location }
+          $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path "dist/$name.zip.sha256" -Value "$hash  $name.zip" -Encoding ascii
+          Get-Content "dist/$name.zip.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LabAI-${{ inputs.version }}-win64
+          path: |
+            src-repo/dist/LabAI-${{ inputs.version }}-win64.zip
+            src-repo/dist/LabAI-${{ inputs.version }}-win64.zip.sha256
+            src-repo/dist/public-package-report.json
+          retention-days: 14
+
+      - name: 发布到 Releases
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.version }}
+          name: LabAI v${{ inputs.version }}
+          body: |
+            免安装版：下载后解压，双击 `实验工作台.cmd` 启动，请核对 SHA256。
+            首版仅内置模拟温控台，其余设备插件单独提供。
+          files: |
+            src-repo/dist/LabAI-${{ inputs.version }}-win64.zip
+            src-repo/dist/LabAI-${{ inputs.version }}-win64.zip.sha256
