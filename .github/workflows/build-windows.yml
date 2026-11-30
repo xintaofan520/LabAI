@@ -20,6 +20,9 @@ jobs:
     name: 构建公开包（Windows x64）
     runs-on: windows-latest
     timeout-minutes: 90
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
     steps:
       - name: 检出私有源码（只读）
         uses: actions/checkout@v4
